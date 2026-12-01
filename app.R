@@ -1,18 +1,16 @@
 # ==============================================================================
-# 0. OTOMATIS CEK, INSTALL & LOAD PAKET DI RSTUDIO
+# 0. LOAD PAKET (AMAN UNTUK RSTUDIO LOKAL & SHINYAPPS.IO)
 # ==============================================================================
-paket_wajib <- c("shiny", "bs4Dash", "DT", "plm", "ggplot2", "dplyr", "shinyWidgets", "readxl")
-for (pkg in paket_wajib) {
-  if (!requireNamespace(pkg, quietly = TRUE)) {
-    message(paste("Mengunduh paket otomatis:", pkg))
-    install.packages(
-      pkg,
-      repos = "https://cloud.r-project.org",
-      dependencies = c("Depends", "Imports", "LinkingTo")
-    )
-  }
-  suppressPackageStartupMessages(library(pkg, character.only = TRUE, quietly = TRUE))
-}
+suppressPackageStartupMessages({
+  library(shiny)
+  library(bs4Dash)
+  library(DT)
+  library(plm)
+  library(ggplot2)
+  library(dplyr)
+  library(shinyWidgets)
+  library(readxl)
+})
 
 # ==============================================================================
 # 1. FUNGSI BACA DATA PANEL (11 NEGARA ASEAN) & REFERENSI 40 JURNAL
@@ -232,7 +230,7 @@ baca_data_utama_v3 <- function() {
 }
 
 baca_excel_mentah_turis <- function() {
-  df_v3 <- baca_data_utama_v3()
+  df_v3 <- tryCatch(baca_data_utama_v3(), error = function(e) NULL)
   if (!is.null(df_v3) && nrow(df_v3) > 0) return(df_v3)
   
   file_pakai <- if (file.exists(NAMA_FILE_EXCEL_UTAMA)) {
@@ -244,38 +242,40 @@ baca_excel_mentah_turis <- function() {
   }
   if (is.null(file_pakai)) return(buat_dataset_cadangan())
   
-  sheets <- readxl::excel_sheets(file_pakai)
-  sheet_target <- if ("Data_Mentah_Lengkap" %in% sheets) "Data_Mentah_Lengkap" else sheets[1]
-  raw_df <- readxl::read_excel(file_pakai, sheet = sheet_target, col_names = FALSE)
-  if (nrow(raw_df) < 6) return(buat_dataset_cadangan())
-  
-  df <- raw_df[6:nrow(raw_df), 1:min(7, ncol(raw_df))]
-  colnames(df)[1:6] <- c(
-    "country_name", "year", "arrivals_million",
-    "gdp_per_capita", "exchange_rate", "inflation"
-  )
-  if (ncol(df) >= 7) colnames(df)[7] <- "facility_score"
-  
-  df <- df %>%
-    filter(!is.na(country_name), !is.na(year)) %>%
-    mutate(
-      country_name = as.character(trimws(country_name)),
-      year = as.integer(bersihkan_angka(year)),
-      arrivals_million = bersihkan_angka(arrivals_million),
-      gdp_per_capita = bersihkan_angka(gdp_per_capita),
-      exchange_rate = bersihkan_angka(exchange_rate),
-      inflation = bersihkan_angka(inflation),
-      facility_score = if ("facility_score" %in% names(.)) bersihkan_angka(facility_score) else NA_real_,
-      dummy_covid = ifelse(year %in% c(2020, 2021), 1L, 0L),
-      log_arrivals = NA_real_,
-      log_gdp_per_capita = NA_real_,
-      log_exchange_rate = NA_real_
-    ) %>%
-    filter(!is.na(year))
-  
-  out <- lengkapi_nilai_kosong(df)
-  attr(out, "sumber_data") <- paste0("Sumber Panel: ", file_pakai, " (", sheet_target, ")")
-  out
+  tryCatch({
+    sheets <- readxl::excel_sheets(file_pakai)
+    sheet_target <- if ("Data_Mentah_Lengkap" %in% sheets) "Data_Mentah_Lengkap" else sheets[1]
+    raw_df <- readxl::read_excel(file_pakai, sheet = sheet_target, col_names = FALSE)
+    if (nrow(raw_df) < 6) return(buat_dataset_cadangan())
+    
+    df <- raw_df[6:nrow(raw_df), 1:min(7, ncol(raw_df))]
+    colnames(df)[1:6] <- c(
+      "country_name", "year", "arrivals_million",
+      "gdp_per_capita", "exchange_rate", "inflation"
+    )
+    if (ncol(df) >= 7) colnames(df)[7] <- "facility_score"
+    
+    df <- df %>%
+      filter(!is.na(country_name), !is.na(year)) %>%
+      mutate(
+        country_name = as.character(trimws(country_name)),
+        year = as.integer(bersihkan_angka(year)),
+        arrivals_million = bersihkan_angka(arrivals_million),
+        gdp_per_capita = bersihkan_angka(gdp_per_capita),
+        exchange_rate = bersihkan_angka(exchange_rate),
+        inflation = bersihkan_angka(inflation),
+        facility_score = if ("facility_score" %in% names(.)) bersihkan_angka(facility_score) else NA_real_,
+        dummy_covid = ifelse(year %in% c(2020, 2021), 1L, 0L),
+        log_arrivals = NA_real_,
+        log_gdp_per_capita = NA_real_,
+        log_exchange_rate = NA_real_
+      ) %>%
+      filter(!is.na(year))
+    
+    out <- lengkapi_nilai_kosong(df)
+    attr(out, "sumber_data") <- paste0("Sumber Panel: ", file_pakai, " (", sheet_target, ")")
+    out
+  }, error = function(e) buat_dataset_cadangan())
 }
 
 buat_40_jurnal <- function() {
@@ -508,22 +508,30 @@ buat_40_jurnal <- function() {
 baca_jurnal_csv <- function(nama_file = NAMA_FILE_40_JURNAL) {
   df_default <- buat_40_jurnal()
   if (!file.exists(nama_file)) {
-    tryCatch(write.csv(df_default, nama_file, row.names = FALSE), error = function(e) NULL)
     return(df_default)
   }
-  baris_awal <- readLines(nama_file, n = 1, warn = FALSE)
-  sep_pakai <- if (length(baris_awal) > 0 && grepl(";", baris_awal) && !grepl(",", baris_awal)) ";" else ","
-  df_j <- read.csv(nama_file, sep = sep_pakai, stringsAsFactors = FALSE, check.names = FALSE)
-  if (nrow(df_j) < 40) return(df_default)
-  if (!"No" %in% names(df_j)) df_j$No <- seq_len(nrow(df_j))
-  if (!"Penulis_Tahun" %in% names(df_j)) df_j$Penulis_Tahun <- "-"
-  if (!"Bahasa" %in% names(df_j)) df_j$Bahasa <- "Indonesia"
-  if (!"Judul" %in% names(df_j)) df_j$Judul <- "-"
-  if (!"Metode" %in% names(df_j)) df_j$Metode <- "-"
-  if (!"Temuan_Utama" %in% names(df_j)) df_j$Temuan_Utama <- "-"
-  if (!"Tautan_Jurnal" %in% names(df_j)) df_j$Tautan_Jurnal <- "#"
-  df_j[, c("No", "Penulis_Tahun", "Bahasa", "Judul", "Metode", "Temuan_Utama", "Tautan_Jurnal")]
+  tryCatch({
+    baris_awal <- readLines(nama_file, n = 1, warn = FALSE)
+    sep_pakai <- if (length(baris_awal) > 0 && grepl(";", baris_awal) && !grepl(",", baris_awal)) ";" else ","
+    df_j <- read.csv(nama_file, sep = sep_pakai, stringsAsFactors = FALSE, check.names = FALSE)
+    if (nrow(df_j) < 40) return(df_default)
+    if (!"No" %in% names(df_j)) df_j$No <- seq_len(nrow(df_j))
+    if (!"Penulis_Tahun" %in% names(df_j)) df_j$Penulis_Tahun <- "-"
+    if (!"Bahasa" %in% names(df_j)) df_j$Bahasa <- "Indonesia"
+    if (!"Judul" %in% names(df_j)) df_j$Judul <- "-"
+    if (!"Metode" %in% names(df_j)) df_j$Metode <- "-"
+    if (!"Temuan_Utama" %in% names(df_j)) df_j$Temuan_Utama <- "-"
+    if (!"Tautan_Jurnal" %in% names(df_j)) df_j$Tautan_Jurnal <- "#"
+    df_j[, c("No", "Penulis_Tahun", "Bahasa", "Judul", "Metode", "Temuan_Utama", "Tautan_Jurnal")]
+  }, error = function(e) df_default)
 }
+
+# Muat data statis 1x saat startup global agar tidak dibaca ulang tiap sesi
+DATA_PANEL_GLOBAL <- baca_excel_mentah_turis()
+if (is.null(DATA_PANEL_GLOBAL) || nrow(DATA_PANEL_GLOBAL) == 0) {
+  DATA_PANEL_GLOBAL <- buat_dataset_cadangan()
+}
+DATA_JURNAL_GLOBAL <- baca_jurnal_csv(NAMA_FILE_40_JURNAL)
 
 buat_ringkasan_determinan_strategi <- function(bahasa = "id") {
   if (bahasa == "en") {
@@ -2165,11 +2173,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
   
   dataset_mentah <- reactive({
-    df <- baca_excel_mentah_turis()
-    if (is.null(df) || nrow(df) == 0) {
-      df <- buat_dataset_cadangan()
-    }
-    df
+    DATA_PANEL_GLOBAL
   })
   
   daftar_negara_asean <- reactive({
@@ -3156,7 +3160,7 @@ server <- function(input, output, session) {
   
   output$tabel_40_jurnal <- renderDT({
     is_en <- lang() == "en"
-    df_tampil <- baca_jurnal_csv(NAMA_FILE_40_JURNAL)
+    df_tampil <- DATA_JURNAL_GLOBAL
     df_tampil$Bahasa <- ifelse(
       tolower(trimws(df_tampil$Bahasa)) %in% c("indonesia", "id", "indonesian"),
       '<span class="badge" style="background:#e0f2fe; color:#0369a1; font-weight:700; padding:5px 9px; border-radius:6px;">ID</span>',
@@ -3247,4 +3251,4 @@ server <- function(input, output, session) {
 # ==============================================================================
 # 4. JALANKAN APLIKASI
 # ==============================================================================
-shinyApp(ui = ui, server = server, options = list(launch.browser = TRUE))
+shinyApp(ui = ui, server = server)
